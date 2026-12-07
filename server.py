@@ -62,7 +62,21 @@ def kickbase():
  collect_recent_stats(token,fixtures)
  print(f'Kickbase: {len(teams)} Teams, {len(rows)} Spieler geladen',flush=True)
  for p in rows:
-  hist=state['history'].setdefault(p['id'],[]);hist.append([now(),p['market']]);del hist[:-24*30]
+  hist=state['history'].setdefault(p['id'],[])
+  current=datetime.now(timezone.utc)
+  samples=[]
+  for h in hist:
+   try:
+    age=(current-datetime.fromisoformat(h[0].replace('Z','+00:00'))).total_seconds()/3600
+    if 18<=age<=30 and isinstance(h[1],(int,float)):samples.append((abs(age-24),age,h[1]))
+   except (ValueError,TypeError,IndexError):continue
+  if p['trend'] is None and samples:
+   _,age,previous=min(samples)
+   p['trend']=(p['market']-previous)*24/age
+   p['trend_source']='Historische Messwerte (auf 24h normiert)'
+  elif p['trend'] is not None:p['trend_source']='Kickbase'
+  hist.append([now(),p['market']]);del hist[:-24*30]
+ print(f"Trading: {sum(p['trend'] is not None for p in rows)}/{len(rows)} bekannte Trends, {sum(p['trend'] is not None and p['trend']>0 for p in rows)} positive Trends",flush=True)
 def collect_recent_stats(token,fixtures):
  import re
  matches={}
