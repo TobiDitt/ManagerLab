@@ -110,11 +110,28 @@ def estimate_lineups():
     if any(len(norm(p['name']).split()[-1])>=5 and re.search(r'\\b'+re.escape(norm(p['name']).split()[-1])+r'\\b',title) for p in chosen if p.get('name')):
      related.append(dict(a,source=source))
   state['lineups'][club]={'formation':'-'.join(map(str,formation[1:])), 'names':[p['name'] for p in chosen], 'time':now(),'source':'ManagerLab – statistische Schätzung aus Kickbase-Punkteschnitt','related':related[:15]}
+def validate_lineups():
+ clubs=sorted({p['club'] for p in state['players']})
+ valid=0
+ slots=0
+ for club in clubs:
+  l=state['lineups'].get(club,{})
+  names=l.get('names',[])
+  roster={p['name'] for p in state['players'] if p['club']==club}
+  formation=l.get('formation','')
+  ok=len(names)==11 and len(set(names))==11 and all(n and n in roster for n in names) and formation in {'3-4-3','4-4-2','4-3-3','3-5-2','4-5-1','5-3-2','5-4-1'}
+  valid+=int(ok)
+  slots+=len(set(n for n in names if n and n in roster))
+  print(f"Aufstellung: {club} | {formation or '-'} | {len(names)}/11 | {'OK' if ok else 'UNVOLLSTAENDIG'} | "+' ; '.join(names),flush=True)
+ complete=len(clubs)==18 and valid==18 and slots==198 and len(state['lineups'])==18
+ state['lineup_validation']={'clubs':len(clubs),'complete_lineups':valid,'named_slots':slots,'complete':complete,'checked':now()}
+ print(f"ManagerLab Aufstellungspruefung: {valid}/18 vollstaendige Aufstellungen, {slots}/198 Spielernamen | {'OK' if complete else 'WARNUNG'}",flush=True)
+ if not complete:raise ValueError('Aufstellungen unvollstaendig')
 def sync():
  if not lock.acquire(False):return
  try:
   config=json.loads(Path('sources.json').read_text(encoding='utf-8'))
-  allowed={'Kickbase','LigaInsider.de','Kicker','Sportschau','Bundesliga.de','Transfermarkt.de','ManagerLab Prognosen'}
+  allowed={'Kickbase','LigaInsider.de','Kicker','Sportschau','Bundesliga.de','Transfermarkt.de','ManagerLab Prognosen','Aufstellungsprüfung'}
   for key in ('sources','news'):
    state[key]={k:v for k,v in state[key].items() if k in allowed}
   state['lineups']={}
@@ -126,6 +143,7 @@ def sync():
   status('Bundesliga.de',lambda:website_news('Bundesliga.de','https://www.bundesliga.com/de/bundesliga/news',lambda p:p.startswith('/de/bundesliga/news/') and len(p)>25))
   status('Transfermarkt.de',lambda:news('Transfermarkt.de',config['transfermarkt_rss']))
   status('ManagerLab Prognosen',estimate_lineups)
+  status('Aufstellungsprüfung',validate_lineups)
   state['finished']=now();Path('cache.tmp').write_text(json.dumps(state,ensure_ascii=False),encoding='utf-8');Path('cache.tmp').replace('cache.json')
  finally:lock.release()
 def loop():
