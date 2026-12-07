@@ -55,13 +55,67 @@ def kickbase():
   profile=kb_step('Teamprofil',lambda:api(f'competitions/1/teams/{tid}/teamprofile',token))
   name=profile.get('tn') or profile.get('n') or name
   for p in kb_step('Teamprofil Spieler',lambda:profile['it']):
-   rows.append({'id':str(p['i']),'name':p['n'],'club':name,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p['tfhmvt']/1e6 if isinstance(p.get('tfhmvt'),(int,float)) else None,'average':p.get('ap'),'chance':None})
+   rows.append({'id':str(p['i']),'name':p['n'],'club':name,'team_id':tid,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p['tfhmvt']/1e6 if isinstance(p.get('tfhmvt'),(int,float)) else None,'average':p.get('ap'),'chance':None})
   time.sleep(.5)
  if not rows:raise KickbaseDiagnostic('Teamprofile: keine Spieler erhalten')
  state['players']=rows
+ collect_recent_stats(token,fixtures)
  print(f'Kickbase: {len(teams)} Teams, {len(rows)} Spieler geladen',flush=True)
  for p in rows:
   hist=state['history'].setdefault(p['id'],[]);hist.append([now(),p['market']]);del hist[:-24*30]
+def collect_recent_stats(token,fixtures):
+ import re
+ matches={}
+ for day in fixtures['it']:
+  for m in day.get('it',[]):
+   if m.get('st')==2 and m.get('mi') and isinstance(m.get('day',day.get('day')),int):
+    d=m.get('day',day.get('day'))
+    for side in ('t1','t2'):
+     tid=str(m.get(side) or m.get(side+'i'))
+     matches.setdefault(tid,[]).append((d,str(m['mi']),side))
+ cache=state.setdefault('recent_stats_cache',{})
+ linecache=state.setdefault('completed_lineup_cache',{})
+ season_year=datetime.now(timezone.utc).year-(datetime.now(timezone.utc).month<7)
+ season=f'{season_year}/{season_year+1}'
+ if cache.get('season')!=season:
+  cache.clear();cache['season']=season;linecache.clear()
+ count=0;requests=0;blocked=False
+ for p in state['players']:
+  games=sorted(matches.get(p['team_id'],[]),reverse=True)[:5]
+  key=','.join(mid for _,mid,_ in games)
+  entry=cache.get(p['id'],{})
+  if key and entry.get('key')==key:
+   p['recent_stats']=entry['stats'];count+=1;continue
+  if not games or blocked or requests>=60:continue
+  try:
+   starters={}
+   for d,mid,side in games:
+    if mid not in linecache:
+     time.sleep(1);requests+=1
+     detail=api(f'matches/{mid}/details',token)
+     if all(isinstance(detail.get(s+'lp'),list) and len(detail[s+'lp'])==11 for s in ('t1','t2')):
+      linecache[mid]={s:[str(x['i']) for x in detail[s+'lp']] for s in ('t1','t2')}
+    if mid in linecache:starters[d]=p['id'] in linecache[mid][side]
+   time.sleep(1);requests+=1
+   perf=api(f"competitions/1/players/{p['id']}/performance",token)
+   seasons=[s for s in perf.get('it',[]) if s.get('n')=='Bundesliga' and s.get('ti')==season]
+   if len(seasons)!=1:continue
+   byday={x.get('day'):x for x in seasons[0].get('ph',[]) if x.get('mdst')==2 and str(x.get('pt'))==p['team_id']}
+   recent=[]
+   for d,mid,side in games:
+    x=byday.get(d,{})
+    mp=x.get('mp')
+    minutes=int(mp) if isinstance(mp,int) and 0<=mp<=130 else None
+    if isinstance(mp,str) and re.fullmatch(r"[0-9]{1,3}'?",mp):minutes=int(mp.rstrip("'"))
+    points=x.get('p')
+    recent.append({'day':d,'minutes':minutes,'points':points if isinstance(points,(int,float)) else None,'started':starters.get(d)})
+   stats={'games':recent,'start_rate':sum(starters.values())/len(games) if len(starters)==len(games) else None,'minutes':sum(x['minutes'] for x in recent) if all(x['minutes'] is not None for x in recent) else None,'points_average':sum(x['points'] for x in recent)/len(recent) if all(x['points'] is not None for x in recent) else None}
+   p['recent_stats']=stats;count+=1
+   if all(x['started'] is not None for x in recent):cache[p['id']]={'key':key,'stats':stats}
+  except urllib.error.HTTPError as e:
+   if e.code in (401,403,429):blocked=True
+  except (ValueError,TypeError,KeyError,AttributeError,OSError):pass
+ print(f'ManagerLab Spielhistorie: {count}/{len(state["players"])} Spieler, {requests} Zusatzabrufe; Startelfquote bekannt: {sum(p.get("recent_stats",{}).get("start_rate") is not None for p in state["players"])}',flush=True)
 class ArticleLinks(HTMLParser):
  def __init__(self,base,pattern):
   super().__init__();self.base=base;self.pattern=pattern;self.items=[];self.href=None;self.parts=[]
@@ -120,8 +174,13 @@ def estimate_lineups():
   ev=evidence(p)
   risk=bool(ev and ev[0]['signal']=='Ausfallhinweis')
   # Market value is only a proxy for role, not a measured starting probability.
-  score=0.65*role+0.35*quality-(2 if risk else 0)
-  p['lineup_model']={'score':round(score,4),'availability':'Ausfallhinweis' if risk else 'Unbekannt','evidence':ev[:5],'starts':None,'recent_form':None,'start_probability':None}
+  stats=p.get('recent_stats',{})
+  factors=[(role,.65),(quality,.35)]
+  if stats.get('start_rate') is not None:factors.append((stats['start_rate'],2.0))
+  if stats.get('minutes') is not None:factors.append((min(1,stats['minutes']/(90*len(stats['games']))),1.0))
+  if stats.get('points_average') is not None:factors.append((max(0,min(1,stats['points_average']/200)),.7))
+  score=sum(v*w for v,w in factors)/sum(w for v,w in factors)-(2 if risk else 0)
+  p['lineup_model']={'score':round(score,4),'availability':'Ausfallhinweis' if risk else 'Unbekannt','evidence':ev[:5],'starts':stats.get('start_rate'),'recent_form':stats.get('points_average'),'minutes':stats.get('minutes'),'start_probability':None}
   return score
  for p in state['players']:rate(p)
  print('ManagerLab Modell: Marktwert-Rollenproxy, Punkteschnitt und datierte Personalhinweise; Startelfquote/Form/Einsatzwahrscheinlichkeit nicht verifiziert',flush=True)
