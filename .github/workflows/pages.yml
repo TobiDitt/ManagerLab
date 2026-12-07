@@ -31,6 +31,8 @@ jobs:
           restore-keys: managerlab-
       - run: python publish.py
         env:
+          KICKBASE_EMAIL: ${{ secrets.KICKBASE_EMAIL }}
+          KICKBASE_PASSWORD: ${{ secrets.KICKBASE_PASSWORD }}
           KICKBASE_TOKEN: ${{ secrets.KICKBASE_TOKEN }}
           ALLOW_PUBLIC_DATA: ${{ vars.ALLOW_PUBLIC_DATA }}
       - uses: actions/cache/save@v4
