@@ -1,0 +1,46 @@
+name: ManagerLab hourly
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4
+        with:
+          path: cache.json
+          key: managerlab-${{ github.run_id }}
+          restore-keys: managerlab-
+      - run: python publish.py
+        env:
+          KICKBASE_TOKEN: ${{ secrets.KICKBASE_TOKEN }}
+          ALLOW_PUBLIC_DATA: ${{ vars.ALLOW_PUBLIC_DATA }}
+      - uses: actions/cache/save@v4
+        if: ${{ vars.ALLOW_PUBLIC_DATA == 'yes' }}
+        with:
+          path: cache.json
+          key: managerlab-${{ github.run_id }}
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deploy
