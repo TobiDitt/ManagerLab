@@ -55,11 +55,26 @@ def kickbase():
   profile=kb_step('Teamprofil',lambda:api(f'competitions/1/teams/{tid}/teamprofile',token))
   name=profile.get('tn') or profile.get('n') or name
   for p in kb_step('Teamprofil Spieler',lambda:profile['it']):
-   rows.append({'id':str(p['i']),'name':p['n'],'club':name,'team_id':tid,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p['tfhmvt']/1e6 if isinstance(p.get('tfhmvt'),(int,float)) else None,'average':p.get('ap'),'chance':None})
+   rows.append({'id':str(p['i']),'name':p['n'],'club':name,'team_id':tid,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p['tfhmvt']/1e6 if isinstance(p.get('tfhmvt'),(int,float)) else None,'average':p.get('ap'),'chance':None,'status_code':p.get('st'),'trend_direction':p.get('mvt'),'exact_trend_eur':p.get('tfhmvt') if type(p.get('tfhmvt')) in (int,float) else None})
   time.sleep(.5)
  if not rows:raise KickbaseDiagnostic('Teamprofile: keine Spieler erhalten')
  state['players']=rows
  collect_recent_stats(token,fixtures)
+ # Rotate detail requests so exact daily changes are refreshed across the roster.
+ cursor=state.get('detail_cursor',0)%len(rows)
+ for offset in range(min(60,len(rows))):
+  p=rows[(cursor+offset)%len(rows)]
+  try:
+   time.sleep(.5)
+   detail=api(f"competitions/1/players/{p['id']}",token)
+   if type(detail.get('tfhmvt')) in (int,float):
+    p['exact_trend_eur']=detail['tfhmvt'];p['trend']=detail['tfhmvt']/1e6
+   if type(detail.get('st')) is int:p['status_code']=detail['st']
+  except urllib.error.HTTPError as e:
+   if e.code in (401,403,429):break
+  except (ValueError,TypeError,KeyError,OSError):pass
+ state['detail_cursor']=(cursor+offset+1)%len(rows)
+ print(f"Spielerstatus: {sum(p['status_code'] is not None for p in rows)}/{len(rows)}; exakte 24h-Trends: {sum(p['exact_trend_eur'] is not None for p in rows)}",flush=True)
  print(f'Kickbase: {len(teams)} Teams, {len(rows)} Spieler geladen',flush=True)
  for p in rows:
   hist=state['history'].setdefault(p['id'],[])
