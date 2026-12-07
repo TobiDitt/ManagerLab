@@ -86,11 +86,35 @@ def news(name,url):
   items.append({'title':item.findtext('title'),'url':item.findtext('link'),'date':item.findtext('pubDate')})
  if not items:raise ValueError('Keine RSS-Einträge erkannt')
  state['news'][name]=items
+def estimate_lineups():
+ import unicodedata,re
+ def norm(s):
+  return ''.join(c for c in unicodedata.normalize('NFKD',str(s).lower()) if not unicodedata.combining(c))
+ formations=[(1,3,4,3),(1,4,4,2),(1,4,3,3),(1,3,5,2),(1,4,5,1),(1,5,3,2),(1,5,4,1)]
+ for club in sorted({p['club'] for p in state['players']}):
+  pool=[p for p in state['players'] if p['club']==club and isinstance(p.get('average'),(int,float))]
+  best=None
+  for formation in formations:
+   chosen=[]
+   for pos,count in zip(('TOR','ABW','MIT','ANG'),formation):
+    chosen.extend(sorted([p for p in pool if p['position']==pos],key=lambda p:p['average'],reverse=True)[:count])
+   if len(chosen)==11:
+    score=sum(p['average'] for p in chosen)
+    if best is None or score>best[0]:best=(score,formation,chosen)
+  if not best:continue
+  _,formation,chosen=best
+  related=[]
+  for source,items in state['news'].items():
+   for a in items:
+    title=norm(a.get('title') or '')
+    if any(len(norm(p['name']).split()[-1])>=5 and re.search(r'\\b'+re.escape(norm(p['name']).split()[-1])+r'\\b',title) for p in chosen if p.get('name')):
+     related.append(dict(a,source=source))
+  state['lineups'][club]={'formation':'-'.join(map(str,formation[1:])), 'names':[p['name'] for p in chosen], 'time':now(),'source':'ManagerLab – statistische Schätzung aus Kickbase-Punkteschnitt','related':related[:15]}
 def sync():
  if not lock.acquire(False):return
  try:
   config=json.loads(Path('sources.json').read_text(encoding='utf-8'))
-  allowed={'Kickbase','LigaInsider.de','Kicker','Sportschau','Bundesliga.de','Transfermarkt.de'}
+  allowed={'Kickbase','LigaInsider.de','Kicker','Sportschau','Bundesliga.de','Transfermarkt.de','ManagerLab Prognosen'}
   for key in ('sources','news'):
    state[key]={k:v for k,v in state[key].items() if k in allowed}
   state['lineups']={}
@@ -101,6 +125,7 @@ def sync():
   status('Sportschau',lambda:news('Sportschau','https://www.sportschau.de/fussball/bundesliga/index~rss2.xml'))
   status('Bundesliga.de',lambda:website_news('Bundesliga.de','https://www.bundesliga.com/de/bundesliga/news',lambda p:p.startswith('/de/bundesliga/news/') and len(p)>25))
   status('Transfermarkt.de',lambda:news('Transfermarkt.de',config['transfermarkt_rss']))
+  status('ManagerLab Prognosen',estimate_lineups)
   state['finished']=now();Path('cache.tmp').write_text(json.dumps(state,ensure_ascii=False),encoding='utf-8');Path('cache.tmp').replace('cache.json')
  finally:lock.release()
 def loop():
