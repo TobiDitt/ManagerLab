@@ -20,30 +20,39 @@ def status(name,fn):
  s=state['sources'].setdefault(name,{})
  s['attempt']=now()
  try: fn();s.update(ok=True,success=now(),message='Abruf erfolgreich')
+ except KickbaseDiagnostic as e:s.update(ok=False,message=str(e));print('Kickbase:',str(e),flush=True)
  except urllib.error.HTTPError as e:s.update(ok=False,message=f'HTTP {e.code}: Abruf fehlgeschlagen')
  except Exception as e:s.update(ok=False,message=type(e).__name__ + ': Abruf fehlgeschlagen oder Datenformat unbekannt')
+class KickbaseDiagnostic(Exception):pass
+def kb_step(label,fn):
+ try:return fn()
+ except urllib.error.HTTPError as e:raise KickbaseDiagnostic(f'{label}: HTTP {e.code}') from None
+ except Exception as e:raise KickbaseDiagnostic(f'{label}: {type(e).__name__}') from None
 def kickbase():
  token=os.getenv('KICKBASE_TOKEN')
  if not token:
   email=os.getenv('KICKBASE_EMAIL');password=os.getenv('KICKBASE_PASSWORD')
-  if not email or not password:raise ValueError('Kickbase-Zugang fehlt')
+  if not email or not password:raise KickbaseDiagnostic('Anmeldung: Zugangsdaten fehlen')
   payload=json.dumps({'em':email,'pass':password,'loy':False,'rep':{}}).encode()
   req=urllib.request.Request('https://api.kickbase.com/v4/user/login',data=payload,headers={'Content-Type':'application/json','Accept':'application/json','User-Agent':'ManagerLab/1.0'},method='POST')
-  with urllib.request.urlopen(req,timeout=20) as response:token=json.load(response)['tkn']
+  def login():
+   with urllib.request.urlopen(req,timeout=20) as response:return json.load(response)['tkn']
+  token=kb_step('Anmeldung',login)
   if not token:raise ValueError('Kein Zugriffstoken erhalten')
- fixtures=api('competitions/1/matchdays',token)
+ fixtures=kb_step('Spielplan (nach Anmeldung)',lambda:api('competitions/1/matchdays',token))
+ if not isinstance(fixtures,dict) or not isinstance(fixtures.get('it'),list):raise KickbaseDiagnostic('Spielplan: unerwartetes Antwortformat')
  teams={}
  for day in fixtures['it']:
   for m in day.get('it',[]):
    for prefix in ('t1','t2'):
     if m.get(prefix+'i') and m.get(prefix+'n'):teams[str(m[prefix+'i'])]=m[prefix+'n']
- if len(teams)!=18:raise ValueError('Teamformat nicht erkannt oder unvollständig')
+ if len(teams)!=18:raise KickbaseDiagnostic(f'Spielplan: {len(teams)} von 18 Teams erkannt')
  rows=[]
  for tid,name in teams.items():
-  for p in api(f'competitions/1/teams/{tid}/teamprofile',token)['it']:
+  for p in kb_step('Teamprofil',lambda:api(f'competitions/1/teams/{tid}/teamprofile',token)['it']):
    rows.append({'id':str(p['i']),'name':p['n'],'club':name,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p['tfhmvt']/1e6 if isinstance(p.get('tfhmvt'),(int,float)) else None,'average':p.get('ap'),'chance':None})
   time.sleep(.5)
- if not rows:raise ValueError('Keine Spieler erhalten')
+ if not rows:raise KickbaseDiagnostic('Teamprofile: keine Spieler erhalten')
  state['players']=rows
  for p in rows:
   hist=state['history'].setdefault(p['id'],[]);hist.append([now(),p['market']]);del hist[:-24*30]
