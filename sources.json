@@ -1,9 +1,8 @@
 {
-  "transfermarkt_rss": "",
-  "instagram_feeds": {},
+  "transfermarkt_rss": "https://www.transfermarkt.de/rss/news",
   "official_links": {
-    "Transfermarkt": "https://www.transfermarkt.de/",
-    "Bundesliga – Vereinsübersicht": "https://www.bundesliga.com/de/bundesliga/clubs",
-    "Instagram": "https://www.instagram.com/"
+    "Transfermarkt.de": "https://www.transfermarkt.de/",
+    "Bundesliga.de": "https://www.bundesliga.de/",
+    "LigaInsider.de – Aufstellungen": "https://www.ligainsider.de/ligainsider/25/"
   }
 }
