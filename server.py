@@ -144,7 +144,7 @@ def estimate_lineups():
     title=norm(a.get('title') or '')
     if any(len(norm(p['name']).split()[-1])>=5 and re.search(r'\b'+re.escape(norm(p['name']).split()[-1])+r'\\b',title) for p in chosen if p.get('name')):
      related.append(dict(a,source=source))
-  state['lineups'][club]={'formation':'-'.join(map(str,formation[1:])), 'names':[p['name'] for p in chosen], 'time':now(),'source':'ManagerLab – Rollenproxy, Punkteschnitt und datierte Personalhinweise','related':related[:15], 'model_details':[dict(name=p['name'],**p['lineup_model']) for p in chosen]}
+  state['lineups'][club]={'formation':'-'.join(map(str,formation[1:])), 'names':[p['name'] for p in chosen], 'ids':[p['id'] for p in chosen], 'time':now(),'source':'ManagerLab – Rollenproxy, Punkteschnitt und datierte Personalhinweise','related':related[:15], 'model_details':[dict(name=p['name'],**p['lineup_model']) for p in chosen]}
 def validate_lineups():
  clubs=sorted({p['club'] for p in state['players']})
  valid=0
@@ -152,12 +152,13 @@ def validate_lineups():
  for club in clubs:
   l=state['lineups'].get(club,{})
   names=l.get('names',[])
-  roster={p['name'] for p in state['players'] if p['club']==club}
+  ids=l.get('ids',[])
+  roster={p['id']:p['name'] for p in state['players'] if p['club']==club}
   formation=l.get('formation','')
-  ok=len(names)==11 and len(set(names))==11 and all(n and n in roster for n in names) and formation in {'3-4-3','4-4-2','4-3-3','3-5-2','4-5-1','5-3-2','5-4-1'}
+  ok=len(names)==11 and len(ids)==11 and len(set(ids))==11 and all(n and roster.get(i)==n for i,n in zip(ids,names)) and formation in {'3-4-3','4-4-2','4-3-3','3-5-2','4-5-1','5-3-2','5-4-1'}
   valid+=int(ok)
-  slots+=len(set(n for n in names if n and n in roster))
-  print(f"Aufstellung: {club} | {formation or '-'} | {len(names)}/11 | {'OK' if ok else 'UNVOLLSTAENDIG'} | "+' ; '.join(names),flush=True)
+  slots+=len(set(i for i,n in zip(ids,names) if n and roster.get(i)==n))
+  print(f"Aufstellung: {club} | {formation or '-'} | {len(names)}/11 | {'OK' if ok else 'UNVOLLSTAENDIG'} | "+' ; '.join(f'{n} [{i}]' for i,n in zip(ids,names)),flush=True)
  complete=len(clubs)==18 and valid==18 and slots==198 and len(state['lineups'])==18
  state['lineup_validation']={'clubs':len(clubs),'complete_lineups':valid,'named_slots':slots,'complete':complete,'checked':now()}
  print(f"ManagerLab Aufstellungspruefung: {valid}/18 vollstaendige Aufstellungen, {slots}/198 Spielernamen | {'OK' if complete else 'WARNUNG'}",flush=True)
