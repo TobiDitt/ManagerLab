@@ -24,7 +24,13 @@ def status(name,fn):
  except Exception as e:s.update(ok=False,message=type(e).__name__ + ': Abruf fehlgeschlagen oder Datenformat unbekannt')
 def kickbase():
  token=os.getenv('KICKBASE_TOKEN')
- if not token:raise ValueError('KICKBASE_TOKEN fehlt; kein Live-Zugriff')
+ if not token:
+  email=os.getenv('KICKBASE_EMAIL');password=os.getenv('KICKBASE_PASSWORD')
+  if not email or not password:raise ValueError('Kickbase-Zugang fehlt')
+  payload=json.dumps({'em':email,'pass':password,'loy':False,'rep':{}}).encode()
+  req=urllib.request.Request('https://api.kickbase.com/v4/user/login',data=payload,headers={'Content-Type':'application/json','Accept':'application/json','User-Agent':'ManagerLab/1.0'},method='POST')
+  with urllib.request.urlopen(req,timeout=20) as response:token=json.load(response)['tkn']
+  if not token:raise ValueError('Kein Zugriffstoken erhalten')
  fixtures=api('competitions/1/matchdays',token)
  teams={}
  for day in fixtures['it']:
@@ -35,7 +41,7 @@ def kickbase():
  rows=[]
  for tid,name in teams.items():
   for p in api(f'competitions/1/teams/{tid}/teamprofile',token)['it']:
-   rows.append({'id':str(p['i']),'name':p['n'],'club':name,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p.get('mvt',0)/1e6,'average':p.get('ap'),'chance':None})
+   rows.append({'id':str(p['i']),'name':p['n'],'club':name,'position':{1:'TOR',2:'ABW',3:'MIT',4:'ANG'}.get(p.get('pos'),'–'),'market':p['mv']/1e6,'trend':p['tfhmvt']/1e6 if isinstance(p.get('tfhmvt'),(int,float)) else None,'average':p.get('ap'),'chance':None})
   time.sleep(.5)
  if not rows:raise ValueError('Keine Spieler erhalten')
  state['players']=rows
