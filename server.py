@@ -66,6 +66,14 @@ def kickbase():
 def collect_recent_stats(token,fixtures):
  import re
  matches={}
+ completed_days=[]
+ for group in fixtures['it']:
+  games=group.get('it',[])
+  numbers={m.get('day',group.get('day')) for m in games}
+  if len(games)==9 and all(m.get('st')==2 for m in games) and len(numbers)==1:
+   number=next(iter(numbers))
+   if isinstance(number,int):completed_days.append(number)
+ state['last_completed_day']=max(completed_days,default=None)
  for day in fixtures['it']:
   for m in day.get('it',[]):
    if m.get('st')==2 and m.get('mi') and isinstance(m.get('day',day.get('day')),int):
