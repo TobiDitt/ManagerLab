@@ -64,7 +64,7 @@ def sync():
  if not lock.acquire(False):return
  try:
   status('Kickbase',kickbase);status('LigaInsider via Kickbase',predictions)
-  for name,default in [('Kicker','https://rss.kicker.de/news/bundesliga'),('Sportschau','https://www.sportschau.de/fussball/bundesliga/index~rss2.xml'),('Bundesliga',''),('Vereine','')]:
+  for name,default in [('Kicker','https://newsfeed.kicker.de/news/bundesliga'),('Sportschau','https://www.sportschau.de/fussball/bundesliga/index~rss2.xml'),('Bundesliga',''),('Vereine','')]:
    url=os.getenv(name.upper()+'_RSS',default)
    if url:status(name,lambda:news(name,url))
    else:status(name,lambda:(_ for _ in ()).throw(ValueError('RSS-URL noch nicht konfiguriert')))
