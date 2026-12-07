@@ -4,6 +4,8 @@ from urllib.parse import urljoin,urlparse
 from pathlib import Path
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 from datetime import datetime,timezone
+from email.utils import parsedate_to_datetime
+import math
 ROOT=Path(__file__).resolve().parent
 os.chdir(ROOT)
 state={'sources':{},'news':{},'players':[],'lineups':{},'history':{}}
@@ -90,16 +92,49 @@ def estimate_lineups():
  import unicodedata,re
  def norm(s):
   return ''.join(c for c in unicodedata.normalize('NFKD',str(s).lower()) if not unicodedata.combining(c))
+ def evidence(p):
+  matches=[]
+  name=norm(p['name']).strip()
+  if not name:return matches
+  for source,items in state['news'].items():
+   if not state['sources'].get(source,{}).get('ok'):continue
+   for a in items:
+    title=norm(a.get('title') or '')
+    if not re.search(r'\b'+re.escape(name)+r'\b',title):continue
+    try:
+     date=parsedate_to_datetime(a['date'])
+     if date.tzinfo is None:date=date.replace(tzinfo=timezone.utc)
+     age=(datetime.now(timezone.utc)-date).total_seconds()/86400
+     if not 0<=age<=7:continue
+    except (TypeError,ValueError,KeyError,OverflowError):continue
+    risk=bool(re.search(r'fallt aus|fehlt|gesperrt|muss pausieren|nicht einsatzbereit|verletzungsbedingt',title))
+    recovery=bool(re.search(r'wieder fit|einsatzbereit|ruckkehr|comeback',title))
+    if risk and not recovery:matches.append(dict(a,source=source,signal='Ausfallhinweis',age=age))
+    elif recovery:matches.append(dict(a,source=source,signal='Rueckkehrhinweis',age=age))
+  return sorted(matches,key=lambda a:a['age'])
+ def rate(p):
+  avg=p.get('average')
+  quality=max(0,min(1,(avg or 0)/200)) if isinstance(avg,(int,float)) else 0
+  market=max(0,p.get('market') or 0)
+  role=min(1,math.log1p(market)/math.log(51))
+  ev=evidence(p)
+  risk=bool(ev and ev[0]['signal']=='Ausfallhinweis')
+  # Market value is only a proxy for role, not a measured starting probability.
+  score=0.65*role+0.35*quality-(2 if risk else 0)
+  p['lineup_model']={'score':round(score,4),'availability':'Ausfallhinweis' if risk else 'Unbekannt','evidence':ev[:5],'starts':None,'recent_form':None,'start_probability':None}
+  return score
+ for p in state['players']:rate(p)
+ print('ManagerLab Modell: Marktwert-Rollenproxy, Punkteschnitt und datierte Personalhinweise; Startelfquote/Form/Einsatzwahrscheinlichkeit nicht verifiziert',flush=True)
  formations=[(1,3,4,3),(1,4,4,2),(1,4,3,3),(1,3,5,2),(1,4,5,1),(1,5,3,2),(1,5,4,1)]
  for club in sorted({p['club'] for p in state['players']}):
-  pool=[p for p in state['players'] if p['club']==club and isinstance(p.get('average'),(int,float))]
+  pool=[p for p in state['players'] if p['club']==club and p.get('name')]
   best=None
   for formation in formations:
    chosen=[]
    for pos,count in zip(('TOR','ABW','MIT','ANG'),formation):
-    chosen.extend(sorted([p for p in pool if p['position']==pos],key=lambda p:p['average'],reverse=True)[:count])
+    chosen.extend(sorted([p for p in pool if p['position']==pos],key=lambda p:p['lineup_model']['score'],reverse=True)[:count])
    if len(chosen)==11:
-    score=sum(p['average'] for p in chosen)
+    score=sum(p['lineup_model']['score'] for p in chosen)
     if best is None or score>best[0]:best=(score,formation,chosen)
   if not best:continue
   _,formation,chosen=best
@@ -107,9 +142,9 @@ def estimate_lineups():
   for source,items in state['news'].items():
    for a in items:
     title=norm(a.get('title') or '')
-    if any(len(norm(p['name']).split()[-1])>=5 and re.search(r'\\b'+re.escape(norm(p['name']).split()[-1])+r'\\b',title) for p in chosen if p.get('name')):
+    if any(len(norm(p['name']).split()[-1])>=5 and re.search(r'\b'+re.escape(norm(p['name']).split()[-1])+r'\\b',title) for p in chosen if p.get('name')):
      related.append(dict(a,source=source))
-  state['lineups'][club]={'formation':'-'.join(map(str,formation[1:])), 'names':[p['name'] for p in chosen], 'time':now(),'source':'ManagerLab – statistische Schätzung aus Kickbase-Punkteschnitt','related':related[:15]}
+  state['lineups'][club]={'formation':'-'.join(map(str,formation[1:])), 'names':[p['name'] for p in chosen], 'time':now(),'source':'ManagerLab – Rollenproxy, Punkteschnitt und datierte Personalhinweise','related':related[:15], 'model_details':[dict(name=p['name'],**p['lineup_model']) for p in chosen]}
 def validate_lineups():
  clubs=sorted({p['club'] for p in state['players']})
  valid=0
